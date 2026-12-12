@@ -10,6 +10,39 @@ import {
 } from '../utils/constants';
 import Users from '../models/Users';
 
+/**
+ * Fields the server owns. Create and update used to spread `req.body` straight
+ * into the document, so an owner could post `rating: 5` and `avgResponseTime: 1`
+ * for a listing nobody had reviewed, or move a listing onto another user with
+ * `owner`.
+ */
+const SERVER_MANAGED_BOAT_FIELDS = [
+  '_id',
+  '__v',
+  'owner',
+  'searchable',
+  'rating',
+  'avgResponseTime',
+  'bookingSeq',
+  'createdAt',
+  'updatedAt',
+];
+
+/**
+ * Returns a copy of `body` an owner is allowed to write.
+ *
+ * Top-level keys starting with `$` are dropped too. The update path hands this
+ * object to `findOneAndUpdate`, which treats `{ "$set": { "rating": 5 } }` as
+ * an operator, so filtering field names alone would not be enough.
+ */
+const ownerWritableBoatFields = (body = {}) =>
+  Object.fromEntries(
+    Object.entries(body).filter(
+      ([key]) =>
+        !key.startsWith('$') && !SERVER_MANAGED_BOAT_FIELDS.includes(key)
+    )
+  );
+
 export const createBoatController = async (req, res, next) => {
   try {
     const { latLng } = req.body;
@@ -20,7 +53,7 @@ export const createBoatController = async (req, res, next) => {
 
     const hasPaymentMethod = await Users.hasPaymentMethod({ userId });
     const newBoat = new Boats({
-      ...req.body,
+      ...ownerWritableBoatFields(req.body),
       latLng: parsedLocation,
       owner: userId,
       status: boatStatus.ACTIVE,
@@ -170,7 +203,7 @@ export const updateBoatController = async (req, res, next) => {
     const { latLng } = req.body;
     const user = req?.user;
     const { boatId } = req.params;
-    const updateObject = req.body;
+    const updateObject = ownerWritableBoatFields(req.body);
     if (latLng) {
       if (latLng?.type && latLng?.coordinates) updateObject.latLng = latLng;
       else if (latLng?.latitude && latLng?.longitude) {

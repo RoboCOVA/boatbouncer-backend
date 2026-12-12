@@ -14,7 +14,10 @@ import {
   encryptData,
   generateHashedPassword,
   generateJwtToken,
+  generatePasswordResetToken,
   generatePhoneVerificationToken,
+  passwordResetTokenMatches,
+  verifyPasswordResetToken,
 } from '../../utils';
 import {
   sendVerificationCode,
@@ -32,6 +35,7 @@ import {
   emailAlreadyUsed,
   existingStripCustomerNotFound,
   passwordDontMatch,
+  passwordResetSessionExp,
   phoneNumberAlreadyUsed,
   updateFailed,
   userAlreadyVerified,
@@ -122,13 +126,7 @@ export async function verifyUser({
   // verified or mint a session token — otherwise a phone number alone is
   // enough to take over an account. /otpVerify keeps the sign-in behaviour,
   // including the OAuth add-a-phone flow, which also carries `encryption`.
-  if (isPasswordReset)
-    return encryptData(
-      JSON.stringify({
-        _id: user?._id,
-        phoneNumber,
-      })
-    );
+  if (isPasswordReset) return generatePasswordResetToken(user);
 
   const verifiedUser = await this.findOneAndUpdate(
     { _id: user?._id },
@@ -507,22 +505,34 @@ export async function forgetPassword({ phoneNumber, recaptchaToken }) {
 }
 
 export async function changeForgottenPassword({ newPassword, encryption }) {
-  const data = decryptData(encryption);
-  const parsedData = JSON.parse(data);
+  // `encryption` is the reset token from /validateResetOTP. The field keeps its
+  // old name so the frontend, which treats it as opaque, needs no change.
+  let claim;
+  try {
+    claim = verifyPasswordResetToken(encryption);
+  } catch (error) {
+    throw passwordResetSessionExp;
+  }
 
-  const { _id, phoneNumber } = parsedData || {};
+  const { _id, phoneNumber } = claim;
 
   const user = await this.findOne({ _id, phoneNumber });
   if (!user || user.isDeleted) throw userNotFound;
 
+  // Single use: the token is bound to the password it was issued against.
+  if (!passwordResetTokenMatches(claim, user.password))
+    throw passwordResetSessionExp;
+
   const hashedPassword = await generateHashedPassword(newPassword);
 
+  // Matching on the old hash as well keeps two concurrent uses of one token
+  // from both succeeding.
   const updatePassword = await this.findOneAndUpdate(
-    { _id, phoneNumber },
+    { _id, phoneNumber, password: user.password },
     { password: hashedPassword }
   );
 
-  if (!updatePassword) throw updateFailed;
+  if (!updatePassword) throw passwordResetSessionExp;
 
   // `clean()` returns a scrubbed copy rather than mutating, so discarding it
   // sent the raw document — password hash included — out of /changePassword,

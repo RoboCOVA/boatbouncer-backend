@@ -248,6 +248,58 @@ export const verifyPhoneVerificationToken = (token) => {
   return payload._id;
 };
 
+const PASSWORD_RESET_PURPOSE = 'password_reset';
+
+/**
+ * A short fingerprint of the account's current password hash. Embedded in a
+ * reset token and compared on use, it makes the token single-use: once the
+ * password changes, through this reset or any other way, every outstanding
+ * reset token stops working.
+ */
+const passwordFingerprint = (passwordHash) =>
+  crypto
+    .createHash('sha256')
+    .update(String(passwordHash))
+    .digest('hex')
+    .slice(0, 16);
+
+/**
+ * The claim /validateResetOTP hands to /changePassword once the SMS code is
+ * accepted.
+ *
+ * It used to be AES-encrypted `{ _id, phoneNumber }`: no expiry and nothing
+ * consumed it, so one intercepted claim reset the password forever. It also had
+ * no integrity check, because CBC is malleable. It is now signed, expires after
+ * 15 minutes, and is single-use.
+ */
+export const generatePasswordResetToken = (user) =>
+  jwt.sign(
+    {
+      _id: user._id,
+      phoneNumber: user.phoneNumber,
+      pwf: passwordFingerprint(user.password),
+      purpose: PASSWORD_RESET_PURPOSE,
+    },
+    jwtKey,
+    { expiresIn: '15m' }
+  );
+
+/**
+ * Verifies a reset token's signature, expiry and purpose, and returns its
+ * payload. Throws otherwise. The caller must still check single use with
+ * `passwordResetTokenMatches` against the account's current hash.
+ */
+export const verifyPasswordResetToken = (token) => {
+  const payload = jwt.verify(token, jwtKey);
+  if (payload?.purpose !== PASSWORD_RESET_PURPOSE || !payload?._id) {
+    throw new Error('Token is not valid for password reset');
+  }
+  return payload;
+};
+
+export const passwordResetTokenMatches = (payload, currentPasswordHash) =>
+  payload.pwf === passwordFingerprint(currentPasswordHash);
+
 export function formatDuration(durationObj) {
   const durationMs = durationObj.end - durationObj.start;
   const durationHours = Math.floor(durationMs / (1000 * 60 * 60));

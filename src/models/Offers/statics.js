@@ -102,12 +102,18 @@ export async function getOffer({ offerId, userId }) {
   const user = await Users.findOne({ _id: userId });
   if (!user || user.isDeleted) throw userNotFound;
 
-  const matchQuery = {
-    _id: offerId,
-    // createdBy: userId,
-  };
-  const offer = await this.findOne(matchQuery);
+  const offer = await this.findOne({ _id: offerId });
   if (!offer) throw offerNotFound;
+
+  // Only the two parties to the booking may see its offer: prices, dates and
+  // the booking id. Anyone else gets the same 404 as for a missing offer, so
+  // the endpoint cannot be used to probe which offer ids exist.
+  const Bookings = this.model(modelNames.BOOKINGS);
+  const isParty = await Bookings.exists({
+    _id: offer.bookId,
+    $or: [{ owner: userId }, { renter: userId }],
+  });
+  if (!isParty) throw offerNotFound;
 
   return offer;
 }

@@ -3,6 +3,7 @@ import { Strategy as GoogleStrategy } from 'passport-google-oauth2';
 import { google } from 'googleapis';
 import * as environments from '../environments';
 import Users from '../../models/Users';
+import findAccountToLinkByEmail from './linkAccount';
 import { generateRandomOAuthId, generateUserNameFromEmail } from '../../utils';
 import { authProviders, oAuthDefaultPassword } from '../../utils/constants';
 
@@ -71,7 +72,7 @@ const googleStrategy = new GoogleStrategy(
       let previousUser = await Users.getUserByGoogleId(userData.googleId);
 
       if (!previousUser) {
-        previousUser = await Users.getUserByEmail(userData.email);
+        previousUser = await findAccountToLinkByEmail(userData.email);
       }
 
       if (previousUser) {

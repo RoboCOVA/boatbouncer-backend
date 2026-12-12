@@ -1,7 +1,8 @@
 import { body, param } from 'express-validator';
 
 export const crearteConversationValidator = () => [
-  body('userOne').isMongoId(),
+  // Ignored: the caller is always a member (see createConversationController).
+  body('userOne').optional().isMongoId(),
   body('userTwo').isMongoId(),
 ];
 

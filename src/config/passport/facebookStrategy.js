@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { Strategy as FacebookStrategy } from 'passport-facebook';
 import Users from '../../models/Users';
+import findAccountToLinkByEmail, { requireOAuthEmail } from './linkAccount';
 import { generateRandomOAuthId, generateUserNameFromEmail } from '../../utils';
 import { authProviders, oAuthDefaultPassword } from '../../utils/constants';
 import * as environments from '../environments';
@@ -33,6 +34,9 @@ const facebookStrategy = new FacebookStrategy(
       let userId = '';
       // Get additional user data from Facebook Graph API
       const userDetails = await getFacebookUserPhone(accessToken);
+      // Users can decline the email permission. Stop here with a clear error
+      // instead of failing later when the username is built from the email.
+      requireOAuthEmail(profile.emails?.[0]?.value || userDetails?.email);
       const facebookIdTemp = generateRandomOAuthId();
       const userData = {
         email: profile.emails?.[0]?.value || userDetails?.email,
@@ -54,7 +58,7 @@ const facebookStrategy = new FacebookStrategy(
       let previousUser = await Users.getUserByFacebookId(profile.id);
 
       if (!previousUser) {
-        previousUser = await Users.getUserByEmail(userData.email);
+        previousUser = await findAccountToLinkByEmail(userData.email);
       }
 
       if (previousUser) {
