@@ -3,14 +3,14 @@ import httpStatus from 'http-status';
 import { startSession } from 'mongoose';
 import APIError from '../../errors/APIError';
 import { generateHashedPassword } from '../../utils';
-import { modelNames } from '../constants';
+import { caseInsensitive, modelNames } from '../constants';
 import { stripeSecretKey } from '../../config/environments';
 import { phoneNumberAlreadyUsed, stripeUpdateFailed } from './errors';
 
 const stripe = new Stripe(stripeSecretKey);
 
 const userEmailExists = new APIError(
-  'User with this email already exists',
+  'An account with this email already exists. Log in instead; if you have not verified your phone yet, you will be taken to verification.',
   httpStatus.CONFLICT,
   true
 );
@@ -19,11 +19,17 @@ export async function createNewUser() {
   const session = await startSession();
   const Users = this.model(modelNames.USERS);
 
+  // Hashed once, before the transaction. `withTransaction` re-runs its
+  // callback on transient errors such as a WriteConflict. Hashing inside it
+  // read back `this.password`, by then already a hash, and hashed it again,
+  // so a retried signup saved a password nobody could ever log in with.
+  const hashedPassword = await generateHashedPassword(this.password);
+
   // eslint-disable-next-line no-async-promise-executor
   return new Promise(async (resolve, reject) => {
     try {
       await session.withTransaction(async () => {
-        const { password, email, phoneNumber } = this;
+        const { email, phoneNumber } = this;
 
         /**
          * Signup never deletes an existing account. It used to: an *unverified*
@@ -35,12 +41,13 @@ export async function createNewUser() {
          *
          * Email: any existing account blocks signup, verified or not. The owner
          * of an unfinished local signup resumes it by logging in (the backend
-         * answers with a phoneVerificationToken once the password matches), and
-         * an OAuth user resumes it through their provider.
+         * answers with a phoneVerificationToken once the password matches), or
+         * resets a forgotten password by phone first. An OAuth user resumes
+         * through their provider.
          */
-        const existingEmail = await Users.findOne({
-          email: email.toLowerCase(),
-        }).session(session);
+        const existingEmail = await Users.findOne({ email })
+          .collation(caseInsensitive)
+          .session(session);
         if (existingEmail) throw userEmailExists;
 
         /**
@@ -63,9 +70,10 @@ export async function createNewUser() {
           if (existingPhoneNumber?.verified) throw phoneNumberAlreadyUsed;
         }
 
-        const hashedPassword = await generateHashedPassword(password);
-
         this.password = hashedPassword;
+        // On a retry the aborted attempt may have marked the document as
+        // saved; it was rolled back, so it must be inserted again.
+        this.isNew = true;
 
         const user = await this.save({ session });
 

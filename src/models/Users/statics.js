@@ -26,7 +26,7 @@ import {
 import { authProviders, boatStatus } from '../../utils/constants';
 import Boats from '../Boats';
 import Bookings from '../Bookings';
-import { modelNames } from '../constants';
+import { caseInsensitive, modelNames } from '../constants';
 import {
   AuthProviderError,
   chargeEnableUpdateFailed,
@@ -41,7 +41,6 @@ import {
   userAlreadyVerified,
   userHasPeningBookings,
   userNotFound,
-  userNotVerified,
   userNotVerifiedLogin,
 } from './errors';
 
@@ -163,7 +162,7 @@ export async function updateUser({ matchQuery, updateObject }) {
     const existingEmail = await this.findOne({
       email: updateQuery?.email,
       _id: { $nin: [matchQuery?._id] },
-    });
+    }).collation(caseInsensitive);
     if (existingEmail) throw emailAlreadyUsed;
   }
 
@@ -489,7 +488,12 @@ export async function forgetPassword({ phoneNumber, recaptchaToken }) {
     );
   }
   if (!user || user.isDeleted) throw userNotFound;
-  if (!user?.verified) throw userNotVerified;
+  // Unverified accounts may reset too. A signup that stalled before phone
+  // verification can no longer be replaced by signing up again, so this is
+  // how its owner gets back in when the password is forgotten. The reset only
+  // proves control of the phone number: it changes the password and does not
+  // mark the account verified (see verifyUser), so the owner still verifies
+  // on their next login.
 
   const encryption = encryptData(user?._id?.toString());
 

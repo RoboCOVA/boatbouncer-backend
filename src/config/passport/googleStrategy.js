@@ -3,7 +3,7 @@ import { Strategy as GoogleStrategy } from 'passport-google-oauth2';
 import { google } from 'googleapis';
 import * as environments from '../environments';
 import Users from '../../models/Users';
-import findAccountToLinkByEmail from './linkAccount';
+import { assertEmailUnclaimed } from './linkAccount';
 import { generateRandomOAuthId, generateUserNameFromEmail } from '../../utils';
 import { authProviders, oAuthDefaultPassword } from '../../utils/constants';
 
@@ -69,11 +69,9 @@ const googleStrategy = new GoogleStrategy(
         userName: generateUserNameFromEmail(profile.emails[0].value),
         password: oAuthDefaultPassword,
       };
-      let previousUser = await Users.getUserByGoogleId(userData.googleId);
-
-      if (!previousUser) {
-        previousUser = await findAccountToLinkByEmail(userData.email);
-      }
+      // Only an account already linked to this Google id is signed into.
+      // Nothing is linked by email: see assertEmailUnclaimed.
+      const previousUser = await Users.getUserByGoogleId(userData.googleId);
 
       if (previousUser) {
         userId = previousUser._id;
@@ -82,6 +80,7 @@ const googleStrategy = new GoogleStrategy(
           googleId: profile.id,
         });
       } else {
+        await assertEmailUnclaimed(userData.email);
         if (!userData.phoneNumber) userData.verified = false;
         const newUser = new Users({
           ...userData,

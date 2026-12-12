@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { Strategy as FacebookStrategy } from 'passport-facebook';
 import Users from '../../models/Users';
-import findAccountToLinkByEmail, { requireOAuthEmail } from './linkAccount';
+import { assertEmailUnclaimed } from './linkAccount';
 import { generateRandomOAuthId, generateUserNameFromEmail } from '../../utils';
 import { authProviders, oAuthDefaultPassword } from '../../utils/constants';
 import * as environments from '../environments';
@@ -34,32 +34,11 @@ const facebookStrategy = new FacebookStrategy(
       let userId = '';
       // Get additional user data from Facebook Graph API
       const userDetails = await getFacebookUserPhone(accessToken);
-      // Users can decline the email permission. Stop here with a clear error
-      // instead of failing later when the username is built from the email.
-      requireOAuthEmail(profile.emails?.[0]?.value || userDetails?.email);
       const facebookIdTemp = generateRandomOAuthId();
-      const userData = {
-        email: profile.emails?.[0]?.value || userDetails?.email,
-        firstName: profile.name?.givenName || userDetails?.first_name,
-        lastName: profile.name?.familyName || userDetails?.last_name,
-        profilePicture:
-          profile.photos?.[0]?.value || userDetails?.picture?.data?.url,
-        phoneNumber: userDetails?.phone, // Phone number from Graph API
-        facebookId: profile.id,
-        facebookIdTemp,
-        authProviders: [authProviders.FACEBOOK],
-        verified: true,
-        userName: generateUserNameFromEmail(
-          profile.emails?.[0]?.value || userDetails?.email
-        ),
-        password: oAuthDefaultPassword,
-      };
 
-      let previousUser = await Users.getUserByFacebookId(profile.id);
-
-      if (!previousUser) {
-        previousUser = await findAccountToLinkByEmail(userData.email);
-      }
+      // A returning user is found by Facebook id alone, so they get in even
+      // if they decline the email permission this time.
+      const previousUser = await Users.getUserByFacebookId(profile.id);
 
       if (previousUser) {
         userId = previousUser._id;
@@ -68,6 +47,25 @@ const facebookStrategy = new FacebookStrategy(
           facebookId: profile.id,
         });
       } else {
+        const email = profile.emails?.[0]?.value || userDetails?.email;
+        // Requires an email, and refuses one another account already holds.
+        await assertEmailUnclaimed(email);
+
+        const userData = {
+          email,
+          firstName: profile.name?.givenName || userDetails?.first_name,
+          lastName: profile.name?.familyName || userDetails?.last_name,
+          profilePicture:
+            profile.photos?.[0]?.value || userDetails?.picture?.data?.url,
+          phoneNumber: userDetails?.phone, // Phone number from Graph API
+          facebookId: profile.id,
+          facebookIdTemp,
+          authProviders: [authProviders.FACEBOOK],
+          verified: true,
+          userName: generateUserNameFromEmail(email),
+          password: oAuthDefaultPassword,
+        };
+
         if (!userData.phoneNumber) userData.verified = false;
         const newUser = new Users({
           ...userData,
