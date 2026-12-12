@@ -7,6 +7,9 @@ import winstonLogger from './winston';
 import * as environments from './environments';
 import APIError from '../errors/APIError';
 import routes from './routes';
+import { stripeWebHookController } from '../controller/webhook';
+// import adminRoute from './admin';
+// import { adminJs } from './admin/config';
 
 const app = express();
 
@@ -22,12 +25,43 @@ if (environments.nodeEnv !== 'test') {
   app.use(morgan('combined', { stream: winstonLogger.stream }));
 }
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// AdminBro/Js
+app.use(cors());
+// app.use(adminJs.options.rootPath, adminRoute);
 
+// AdminJS is only loaded when ENABLE_ADMIN=true to prevent OOM on low-RAM dynos.
+// webpack bundles all custom components at startup and needs ~300-400MB extra heap.
+// On Heroku: set ENABLE_ADMIN=true only on a Standard-2X (1GB) dyno.
+if (process.env.ENABLE_ADMIN === 'true') {
+  // eslint-disable-next-line global-require
+  const adminRouteModule = require('./admin').default;
+  // eslint-disable-next-line global-require
+  const { adminJs: adminJsInstance } = require('./admin/config');
+  app.use(adminJsInstance.options.rootPath, adminRouteModule);
+  // eslint-disable-next-line no-console
+  console.log(
+    '[AdminJS] Admin panel enabled at',
+    adminJsInstance.options.rootPath
+  );
+}
 // Secure middlewares
 app.use(helmet());
-app.use(cors());
+
+// use static files
+app.use(express.static(`${__dirname}/../../public`));
+
+// Stripe Webhook Listener
+app.use(
+  '/webhook/boatBouncer',
+  express.raw({ type: 'application/json' }),
+  stripeWebHookController
+);
+app.use(
+  express.json({
+    limit: '10mb',
+  })
+);
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 app.use('/api/boatbouncer', routes);
 
@@ -65,6 +99,12 @@ app.use((err, req, res, next) => {
 
   res.status(err.status).send({
     message: err.isPublic ? err.message : httpStatus[err.status],
+    // Omitted from the payload entirely when the error carries no code.
+    code: err.code,
+    // Only ever set on the unverified-login error, where the client needs it to
+    // resume phone verification. Undefined on every other error, and dropped
+    // from the JSON when undefined.
+    phoneVerificationToken: err.phoneVerificationToken,
     stack: environments.nodeEnv === 'development' ? err.stack : null,
   });
 });
