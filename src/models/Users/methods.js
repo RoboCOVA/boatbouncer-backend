@@ -24,17 +24,44 @@ export async function createNewUser() {
     try {
       await session.withTransaction(async () => {
         const { password, email, phoneNumber } = this;
-        const existingEmail = await this.model(modelNames.USERS).findOne({
+
+        /**
+         * Signup never deletes an existing account. It used to: an *unverified*
+         * account holding the same email or phone was removed once the new one
+         * was saved. Nobody proves they own an email at signup, so anyone could
+         * delete another person's account. Every Google/Facebook user who had
+         * not yet added a phone number was exposed, and the attacker then held
+         * the victim's email.
+         *
+         * Email: any existing account blocks signup, verified or not. The owner
+         * of an unfinished local signup resumes it by logging in (the backend
+         * answers with a phoneVerificationToken once the password matches), and
+         * an OAuth user resumes it through their provider.
+         */
+        const existingEmail = await Users.findOne({
           email: email.toLowerCase(),
-        });
-        if (existingEmail?.verified) throw userEmailExists;
+        }).session(session);
+        if (existingEmail) throw userEmailExists;
 
-        const existingPhoneNumber = await this.model(modelNames.USERS).findOne({
-          phoneNumber,
-        });
-
-        if (phoneNumber && existingPhoneNumber?.verified)
-          throw phoneNumberAlreadyUsed;
+        /**
+         * Phone: a verified owner blocks signup. An unverified account only
+         * *claims* the number. It never proved it, so it must not be able to
+         * squat it forever. Detach the number from that account instead of
+         * deleting the account. The new account still has to prove the number
+         * by OTP before it is verified.
+         *
+         * Skipped when there is no phone number. The BSON serializer drops
+         * undefined keys, so `findOne({ phoneNumber: undefined })` reached
+         * Mongo as `findOne({})` and returned the first account in the
+         * collection, verified or not. The old code then deleted that account.
+         */
+        let existingPhoneNumber = null;
+        if (phoneNumber) {
+          existingPhoneNumber = await Users.findOne({ phoneNumber }).session(
+            session
+          );
+          if (existingPhoneNumber?.verified) throw phoneNumberAlreadyUsed;
+        }
 
         const hashedPassword = await generateHashedPassword(password);
 
@@ -43,17 +70,10 @@ export async function createNewUser() {
         const user = await this.save({ session });
 
         if (existingPhoneNumber)
-          await this.model(modelNames.USERS)
-            .findOneAndRemove({
-              _id: existingPhoneNumber?._id,
-            })
-            .session(session);
-        else if (existingEmail)
-          await this.model(modelNames.USERS)
-            .findOneAndRemove({
-              _id: existingEmail?._id,
-            })
-            .session(session);
+          await Users.updateOne(
+            { _id: existingPhoneNumber._id, verified: false },
+            { $unset: { phoneNumber: 1 } }
+          ).session(session);
 
         /** @CREATE_STRIPE_CUSTOMER ----- */
         // const Customer = await stripe.customers.create({

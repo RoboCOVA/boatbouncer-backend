@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { authorizeSelf } from '../controller/authenticate';
 import {
   createConversationController,
   getConversationController,
@@ -18,10 +19,13 @@ router.post(
   createConversationController
 );
 
+// A user's conversation list carries each counterpart's email and phone
+// number, so only that user may read it.
 router.get(
   '/:userId',
   getConversationValidator(),
   parseValidationResult,
+  authorizeSelf(),
   getConversationController
 );
 

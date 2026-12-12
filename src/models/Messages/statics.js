@@ -2,42 +2,57 @@ import { ObjectId } from 'mongodb';
 import { modelNames } from '../constants';
 import { userNotFound } from '../Users/errors';
 import {
+  conversationNotFound,
   messageDeletionFailed,
   messageNotFound,
+  notConversationMember,
   notMessageOwner,
   userNotMember,
 } from './errors';
 
-export async function getMessages({ conversationId, userId }) {
+/**
+ * Throws unless `userId` is one of the conversation's members.
+ *
+ * Membership is the only thing that entitles a caller to a conversation's
+ * contents. `getMessages` used to compute it and then use it solely to decide
+ * whether to mark messages read, returning the full history to anyone with a
+ * valid JWT and a conversation id.
+ */
+export async function assertConversationMember({ conversationId, userId }) {
   const Conversations = this.model(modelNames.CONVERSATIONS);
-  const conversation = await Conversations.findOne({
-    _id: conversationId,
-  }).populate('members');
+  const conversation = await Conversations.findById(conversationId);
+  if (!conversation) throw conversationNotFound;
 
-  const isMember = conversation.members.some((member) =>
-    member._id.equals(userId)
+  const isMember = conversation.members.some((memberId) =>
+    memberId.equals(userId)
   );
-  if (isMember) {
-    const unreadMessages = await this.find({
-      conversation: conversationId,
-      isRead: false,
-      sender: { $ne: userId },
-    });
+  if (!isMember) throw notConversationMember;
 
-    if (unreadMessages.length > 0) {
-      const messageIdsToUpdate = unreadMessages.map((m) => m._id);
+  return conversation;
+}
 
-      await this.updateMany(
-        {
-          _id: { $in: messageIdsToUpdate },
-          isRead: false,
-        },
-        {
-          $set: { isRead: true },
-          $addToSet: { readBy: userId },
-        }
-      );
-    }
+export async function getMessages({ conversationId, userId }) {
+  await this.assertConversationMember({ conversationId, userId });
+
+  const unreadMessages = await this.find({
+    conversation: conversationId,
+    isRead: false,
+    sender: { $ne: userId },
+  });
+
+  if (unreadMessages.length > 0) {
+    const messageIdsToUpdate = unreadMessages.map((m) => m._id);
+
+    await this.updateMany(
+      {
+        _id: { $in: messageIdsToUpdate },
+        isRead: false,
+      },
+      {
+        $set: { isRead: true },
+        $addToSet: { readBy: userId },
+      }
+    );
   }
 
   const message = await this.find({ conversation: conversationId }).populate([
