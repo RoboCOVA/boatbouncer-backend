@@ -17,6 +17,12 @@ export const userNotMember = new APIError(
   httpStatus.BAD_REQUEST
 );
 
+export const notConversationMember = new APIError(
+  'You are not a member of this conversation',
+  httpStatus.FORBIDDEN,
+  true
+);
+
 export const notMessageOwner = new APIError(
   'Action not allowed - you are not the owner',
   httpStatus.FORBIDDEN

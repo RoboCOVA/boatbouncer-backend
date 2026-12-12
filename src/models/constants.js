@@ -73,3 +73,11 @@ export const populatedUserFields = [
   'authProviders',
   'createdAt',
 ].join(' ');
+
+/**
+ * For email uniqueness checks. Password signups store emails lowercased, but
+ * accounts created through Google/Facebook store them as the provider sent
+ * them, so an exact match let `victim@x.com` sign up next to `Victim@x.com`.
+ * Strength 2 compares case-insensitively.
+ */
+export const caseInsensitive = { locale: 'en', strength: 2 };

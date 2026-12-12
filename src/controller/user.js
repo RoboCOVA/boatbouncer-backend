@@ -69,7 +69,10 @@ export const sendSmsController = async (req, res, next) => {
       session: response.data.sessionInfo,
     });
 
-    res.send(user);
+    // This endpoint is unauthenticated, and anyone can name any phone number.
+    // It used to return the whole profile of the unverified account behind it:
+    // email, name, address. The signup page only checks these two fields.
+    res.send({ _id: user._id, phoneNumber: user.phoneNumber });
   } catch (error) {
     next(error);
   }
@@ -316,9 +319,11 @@ export const googleLoginCallbackController = (req, res, next) => {
     },
     (err, user, info) => {
       if (err) {
+        // A stable code, never the raw message: the frontend maps known codes
+        // to its own wording, and internal error text stays out of the URL.
         return res.redirect(
           `${environments.oAuthfailureRedict}?error=${encodeURIComponent(
-            err.message
+            (err instanceof APIError && err.code) || 'authentication_failed'
           )}`
         );
       }
@@ -374,9 +379,11 @@ export const facebookLoginCallbackController = (req, res, next) => {
     },
     (err, user, info) => {
       if (err) {
+        // A stable code, never the raw message: the frontend maps known codes
+        // to its own wording, and internal error text stays out of the URL.
         return res.redirect(
           `${environments.oAuthfailureRedict}?error=${encodeURIComponent(
-            err.message
+            (err instanceof APIError && err.code) || 'authentication_failed'
           )}`
         );
       }

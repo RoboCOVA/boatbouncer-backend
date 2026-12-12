@@ -23,6 +23,32 @@ function bookingLink(bookingId, type) {
 
 const fullName = (first, last) => [first, last].filter(Boolean).join(' ');
 
+const HTML_ESCAPES = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
+const escapeHtml = (value) =>
+  String(value).replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
+
+/**
+ * Names and boat names are typed by users, with nothing beyond `isString()`.
+ * Interpolated raw into the HTML body, a first name of
+ * `<a href="https://evil/login">Verify your payout account</a>` put the
+ * attacker's link inside a genuine BoatBouncer email to the other party.
+ * Only string values are escaped; ids, dates and numbers pass through.
+ */
+const escapeValuesForHtml = (values) =>
+  Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [
+      key,
+      typeof value === 'string' ? escapeHtml(value) : value,
+    ])
+  );
+
 /**
  * `linkType` names whose side of the booking the recipient is on, which decides
  * the tab the link opens. It matches the `type` query parameter the frontend
@@ -185,7 +211,7 @@ const templates = {
   },
 };
 
-function renderEmail({ heading, lines, cta, link }) {
+function renderEmail({ heading, lines, cta, link, textHeading, textLines }) {
   const paragraphs = lines
     .map(
       (line) =>
@@ -209,9 +235,9 @@ function renderEmail({ heading, lines, cta, link }) {
   // Sent alongside the HTML so clients that refuse it, and spam filters that
   // score text-less mail, both have something to work with.
   const text = [
-    heading,
+    textHeading,
     '',
-    ...lines.map((line) => line.replace(/<[^>]+>/g, '')),
+    ...textLines.map((line) => line.replace(/<[^>]+>/g, '')),
     ...(link ? ['', link] : []),
   ].join('\n');
 
@@ -232,8 +258,16 @@ export async function notifyUser({ user, templateKey, values = {} }) {
   const link = bookingLink(values.bookingId, template.linkType);
 
   const { title, body } = template.push(values);
+  // Raw values for the plain-text parts (subject, text body, push), escaped
+  // values for the HTML body.
   const email = template.email(values);
-  const { html, text } = renderEmail({ ...email, link });
+  const htmlEmail = template.email(escapeValuesForHtml(values));
+  const { html, text } = renderEmail({
+    ...htmlEmail,
+    link,
+    textHeading: email.heading,
+    textLines: email.lines,
+  });
 
   const results = await Promise.allSettled([
     sendPush({

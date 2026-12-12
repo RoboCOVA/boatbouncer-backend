@@ -2,7 +2,7 @@ import { body, param } from 'express-validator';
 import {
   boatActivityTypeEnum,
   boatFeatures,
-  boatStatusEnum,
+  boatStatus,
   boatTypeEnum,
   currencyCodeEnum,
 } from '../utils/constants';
@@ -627,7 +627,13 @@ export const updateBoatValidator = () => [
     .isIn(['rental', 'activity'])
     .withMessage('llisting Type  must be either "rental" or "activity"'),
 
-  body('status').isString().isIn(boatStatusEnum).optional(),
+  // Owners pause and resume listings here. `deleted` is reachable only through
+  // DELETE /boat/:boatId, which runs the deletion checks.
+  body('status')
+    .optional()
+    .isString()
+    .isIn([boatStatus.ACTIVE, boatStatus.PAUSED])
+    .withMessage('status must be "active" or "paused"'),
 
   body().custom((value, { req }) => {
     if (req.body.listingType === 'activity') {

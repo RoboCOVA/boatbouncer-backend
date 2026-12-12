@@ -12,6 +12,17 @@ const strategy = new Strategy(
   },
   async (payload, done) => {
     try {
+      // Scoped tokens (phone verification, password reset) are signed with
+      // the same key, and carry an `_id` too. A session token has no
+      // `purpose`; without this check a 15-minute phone-verification token
+      // became a full session the moment the account was verified.
+      if (payload?.purpose || !payload?._id) {
+        return done(
+          new APIError('Unuathorized', httpStatus.UNAUTHORIZED, true),
+          false
+        );
+      }
+
       const user = await Users.findOne({ _id: payload._id });
       if (!user || user.isDeleted) {
         const NotFound = new APIError(

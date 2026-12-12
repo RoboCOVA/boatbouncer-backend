@@ -2,9 +2,13 @@ import Conversations from '../models/Conversations';
 
 export const createConversationController = async (req, res, next) => {
   try {
-    const { userOne, userTwo } = req.body;
+    // The caller is always one of the two members. Both used to come from the
+    // body, so anyone could open a conversation between two other users, and
+    // conversation membership is what lets the socket relay push messages to
+    // a user. `userOne` is still accepted from older clients, but ignored.
+    const { userTwo } = req.body;
     const conversation = new Conversations({
-      members: [userOne, userTwo],
+      members: [req.user._id, userTwo],
     });
 
     const savedConversation = await conversation.createConversation();

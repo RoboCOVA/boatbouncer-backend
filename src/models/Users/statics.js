@@ -14,7 +14,10 @@ import {
   encryptData,
   generateHashedPassword,
   generateJwtToken,
+  generatePasswordResetToken,
   generatePhoneVerificationToken,
+  passwordResetTokenMatches,
+  verifyPasswordResetToken,
 } from '../../utils';
 import {
   sendVerificationCode,
@@ -23,7 +26,7 @@ import {
 import { authProviders, boatStatus } from '../../utils/constants';
 import Boats from '../Boats';
 import Bookings from '../Bookings';
-import { modelNames } from '../constants';
+import { caseInsensitive, modelNames } from '../constants';
 import {
   AuthProviderError,
   chargeEnableUpdateFailed,
@@ -32,12 +35,12 @@ import {
   emailAlreadyUsed,
   existingStripCustomerNotFound,
   passwordDontMatch,
+  passwordResetSessionExp,
   phoneNumberAlreadyUsed,
   updateFailed,
   userAlreadyVerified,
   userHasPeningBookings,
   userNotFound,
-  userNotVerified,
   userNotVerifiedLogin,
 } from './errors';
 
@@ -122,13 +125,7 @@ export async function verifyUser({
   // verified or mint a session token — otherwise a phone number alone is
   // enough to take over an account. /otpVerify keeps the sign-in behaviour,
   // including the OAuth add-a-phone flow, which also carries `encryption`.
-  if (isPasswordReset)
-    return encryptData(
-      JSON.stringify({
-        _id: user?._id,
-        phoneNumber,
-      })
-    );
+  if (isPasswordReset) return generatePasswordResetToken(user);
 
   const verifiedUser = await this.findOneAndUpdate(
     { _id: user?._id },
@@ -165,7 +162,7 @@ export async function updateUser({ matchQuery, updateObject }) {
     const existingEmail = await this.findOne({
       email: updateQuery?.email,
       _id: { $nin: [matchQuery?._id] },
-    });
+    }).collation(caseInsensitive);
     if (existingEmail) throw emailAlreadyUsed;
   }
 
@@ -491,7 +488,12 @@ export async function forgetPassword({ phoneNumber, recaptchaToken }) {
     );
   }
   if (!user || user.isDeleted) throw userNotFound;
-  if (!user?.verified) throw userNotVerified;
+  // Unverified accounts may reset too. A signup that stalled before phone
+  // verification can no longer be replaced by signing up again, so this is
+  // how its owner gets back in when the password is forgotten. The reset only
+  // proves control of the phone number: it changes the password and does not
+  // mark the account verified (see verifyUser), so the owner still verifies
+  // on their next login.
 
   const encryption = encryptData(user?._id?.toString());
 
@@ -507,22 +509,34 @@ export async function forgetPassword({ phoneNumber, recaptchaToken }) {
 }
 
 export async function changeForgottenPassword({ newPassword, encryption }) {
-  const data = decryptData(encryption);
-  const parsedData = JSON.parse(data);
+  // `encryption` is the reset token from /validateResetOTP. The field keeps its
+  // old name so the frontend, which treats it as opaque, needs no change.
+  let claim;
+  try {
+    claim = verifyPasswordResetToken(encryption);
+  } catch (error) {
+    throw passwordResetSessionExp;
+  }
 
-  const { _id, phoneNumber } = parsedData || {};
+  const { _id, phoneNumber } = claim;
 
   const user = await this.findOne({ _id, phoneNumber });
   if (!user || user.isDeleted) throw userNotFound;
 
+  // Single use: the token is bound to the password it was issued against.
+  if (!passwordResetTokenMatches(claim, user.password))
+    throw passwordResetSessionExp;
+
   const hashedPassword = await generateHashedPassword(newPassword);
 
+  // Matching on the old hash as well keeps two concurrent uses of one token
+  // from both succeeding.
   const updatePassword = await this.findOneAndUpdate(
-    { _id, phoneNumber },
+    { _id, phoneNumber, password: user.password },
     { password: hashedPassword }
   );
 
-  if (!updatePassword) throw updateFailed;
+  if (!updatePassword) throw passwordResetSessionExp;
 
   // `clean()` returns a scrubbed copy rather than mutating, so discarding it
   // sent the raw document — password hash included — out of /changePassword,

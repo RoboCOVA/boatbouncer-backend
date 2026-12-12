@@ -2,7 +2,20 @@ import Messages from '../models/Messages';
 
 export const createMessageController = async (req, res, next) => {
   try {
-    const { conversation, sender, text } = req.body;
+    const { conversation, text } = req.body;
+    // The sender is whoever is signed in. It used to be read from the body, so
+    // any user could post as any other user, into any conversation. A `sender`
+    // field in the body is still accepted for older clients, but ignored.
+    const sender = req.user._id;
+
+    // Checked before saving: the membership check in
+    // `readMessagesByConversationId` below runs only after the message is
+    // already stored.
+    await Messages.assertConversationMember({
+      conversationId: conversation,
+      userId: sender,
+    });
+
     const message = new Messages({
       conversation,
       sender,
