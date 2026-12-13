@@ -8,18 +8,36 @@ import {
   googleLoginCallbackController,
   googleLoginController,
   googleLoginGetAccountController,
+  logoutSessionController,
+  refreshSessionController,
   setLocalPasswordController,
 } from '../controller/user';
 import {
   addPhoneNumberValidator,
   getFacebookAccoutnUserValidator,
   getGoogleAccoutnUserValidator,
+  refreshTokenValidator,
   setLocalPasswordValidator,
 } from '../validators/user.validators';
 
 import parseValidationResult from '../validators/errors.parser';
 
 const router = express.Router();
+
+// Session renewal and logout. Unauthenticated by design: the refresh token in
+// the body is the credential.
+router.post(
+  '/refresh',
+  refreshTokenValidator(),
+  parseValidationResult,
+  refreshSessionController
+);
+router.post(
+  '/logout',
+  refreshTokenValidator(),
+  parseValidationResult,
+  logoutSessionController
+);
 
 router.post(
   '/update',

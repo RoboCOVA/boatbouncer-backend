@@ -54,6 +54,12 @@ const userSchema = new mongoose.Schema(
      * browser), and FCM rotates them, so entries are matched on `token` and
      * pruned when FCM reports them as unregistered.
      */
+    /**
+     * Incremented to revoke every outstanding session at once: on a password
+     * change or reset, and on account deletion. Access tokens carry it as `tv`
+     * and the JWT strategy rejects a mismatch.
+     */
+    tokenVersion: { type: Number, default: 0 },
     deviceTokens: {
       type: [
         {

@@ -4,7 +4,11 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { isBefore, setMonth, setYear } from 'date-fns';
 import { PhoneNumberUtil, PhoneNumberFormat } from 'google-libphonenumber';
-import { cryptoSecret, jwtKey } from '../config/environments';
+import {
+  accessTokenExpiresIn,
+  cryptoSecret,
+  jwtKey,
+} from '../config/environments';
 
 // Encryption function
 export function encryptData(data) {
@@ -79,18 +83,40 @@ export const generateHashedPassword = async (cleanPassword) => {
   return hashedPassword;
 };
 
+const DURATION_UNITS_MS = {
+  s: 1000,
+  m: 60 * 1000,
+  h: 60 * 60 * 1000,
+  d: 24 * 60 * 60 * 1000,
+};
+
 /**
- * It takes a userId and a user object and returns a JWT token
- * @param userId - The user's id
- * @param user - {
- * @param [expiresIn=0.5y] - The time in seconds or a string describing a time span zeit/ms. Eg: 60, "2
- * days", "10h", "7d". A numeric value is interpreted as a seconds count. If you use a string be sure
- * you provide the time units (days, hours, etc
- * @returns A token
+ * Converts a lifetime such as `15m` or `30d` (the format the env schema
+ * enforces for ACCESS_TOKEN_EXPIRES_IN / REFRESH_TOKEN_EXPIRES_IN) to ms.
  */
-export const generateJwtToken = (userId, user, expiresIn = '0.5y') => {
-  const token = jwt.sign({ _id: userId, user }, jwtKey, { expiresIn });
-  return token;
+export const durationToMs = (duration) => {
+  const match = /^([1-9][0-9]*)([smhd])$/.exec(String(duration));
+  if (!match) throw new Error(`Invalid duration: ${duration}`);
+  return Number(match[1]) * DURATION_UNITS_MS[match[2]];
+};
+
+/**
+ * Short-lived access token for the Authorization header.
+ *
+ * Used to be a single 6-month token with the whole user profile embedded, and
+ * nothing could revoke it. It now lives ACCESS_TOKEN_EXPIRES_IN (15m by
+ * default) and is renewed through a refresh token. It carries only the user id
+ * and `tv`, the user's tokenVersion, which the JWT strategy compares on every
+ * request so a password change kills outstanding access tokens immediately.
+ */
+export const generateAccessToken = (user) => {
+  const expiresInMs = durationToMs(accessTokenExpiresIn);
+  const token = jwt.sign(
+    { _id: user._id, tv: user.tokenVersion || 0 },
+    jwtKey,
+    { expiresIn: Math.floor(expiresInMs / 1000) }
+  );
+  return { token, accessTokenExpiresAt: Date.now() + expiresInMs };
 };
 
 export const comparePassword = async (newPassword, oldPassword) => {

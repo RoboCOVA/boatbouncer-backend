@@ -118,6 +118,7 @@ export async function createNewUser() {
 export function clean() {
   const userObj = this.toObject({ virtuals: true });
   delete userObj.password;
+  delete userObj.tokenVersion;
 
   // delete userObj?.authProviders;
 
