@@ -15,9 +15,9 @@ import passportInit from './config/passport';
 import createServer from './socket';
 import {
   addUser,
-  getUser,
   removeUserBySocketId,
   users,
+  userRoom,
 } from './socket/userManagment';
 import Conversations from './models/Conversations';
 import { socketConstant } from './socket/constants';
@@ -95,6 +95,12 @@ const start = async () => {
       // payload of an individual event.
       const socketUserId = socket.request.user?._id?.toString();
 
+      // Every authenticated socket joins its user's room, so a relay reaches
+      // all of the user's connections. Relaying to one stored socket id lost
+      // messages whenever the notification socket or another tab had
+      // registered last.
+      if (socketUserId) socket.join(userRoom(socketUserId));
+
       socket.on(socketConstant.USERS, async () => {
         try {
           // Presence is disclosed only for users the caller already shares a
@@ -113,11 +119,14 @@ const start = async () => {
               .filter((id) => id !== socketUserId)
           );
 
+          const online = new Set(
+            users
+              .map((user) => user.userId)
+              .filter((userId) => contactIds.has(userId))
+          );
           socket.emit(
             socketConstant.ALL_USERS,
-            users
-              .filter((user) => contactIds.has(user.userId))
-              .map((user) => ({ userId: user.userId }))
+            [...online].map((userId) => ({ userId }))
           );
         } catch (error) {
           console.error('Failed to resolve online contacts', error);
@@ -142,15 +151,12 @@ const start = async () => {
 
             if (!isMember) return;
 
-            const user = getUser(reciverId);
-            if (user) {
-              io.to(user.socketId).emit(socketConstant.GET_MESSAGE, {
-                senderId: socketUserId,
-                msg,
-                conversationId,
-                _id,
-              });
-            }
+            io.to(userRoom(reciverId)).emit(socketConstant.GET_MESSAGE, {
+              senderId: socketUserId,
+              msg,
+              conversationId,
+              _id,
+            });
           } catch (error) {
             console.error('Failed to relay message', error);
           }
