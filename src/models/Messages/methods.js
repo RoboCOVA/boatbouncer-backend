@@ -1,7 +1,6 @@
 import Boats from '../Boats';
 import { boatNotFound } from '../Boats/errors';
 import Bookings from '../Bookings';
-import { bookingNotAvailable } from '../Bookings/errors';
 import { modelNames } from '../constants';
 import { userNotFound } from '../Users/errors';
 import { conversationNotFound } from './errors';
@@ -20,11 +19,13 @@ export async function createMessage() {
 
   try {
     const booking = await Bookings.findOne({ conversationId: conversation });
-    if (booking) throw bookingNotAvailable;
 
-    const { renter, owner, boatId } = booking;
+    // Only booking conversations have an owner response time to measure. This
+    // used to read `if (booking) throw`, inverted, so it threw for exactly the
+    // conversations it was meant to handle and boats never got a value.
+    const { renter, owner, boatId } = booking || {};
 
-    if (sender.equals(owner)) {
+    if (booking && sender.equals(owner)) {
       const firstRenterMessage = await Messages.findOne({
         conversation,
         sender: renter,

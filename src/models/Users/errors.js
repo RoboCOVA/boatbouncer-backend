@@ -33,8 +33,8 @@ export const deleteFailed = new APIError(
 );
 
 export const userHasPeningBookings = new APIError(
-  'User has pendig bookings',
-  httpStatus.NOT_FOUND,
+  'You have pending bookings. Cancel or complete them before deleting your account.',
+  httpStatus.CONFLICT,
   true
 );
 
