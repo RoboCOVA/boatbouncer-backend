@@ -537,3 +537,31 @@ export const removeDeviceTokenController = async (req, res, next) => {
     next(error);
   }
 };
+
+/**
+ * POST /auth/refresh. Swaps a refresh token for a new access token and a new
+ * refresh token; the old refresh token stops working (see RefreshTokens.rotate).
+ */
+export const refreshSessionController = async (req, res, next) => {
+  try {
+    const session = await Users.refreshSession({
+      refreshToken: req.body.refreshToken,
+    });
+    res.send(session);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /auth/logout. Revokes the login the refresh token belongs to. Always
+ * 204, so it cannot be used to probe whether a token exists.
+ */
+export const logoutSessionController = async (req, res, next) => {
+  try {
+    await Users.logoutSession({ refreshToken: req.body.refreshToken });
+    res.status(204).end();
+  } catch (error) {
+    next(error);
+  }
+};

@@ -11,6 +11,16 @@ const envSchema = Joi.object({
   MONGO_URL: Joi.string().required().description('MongoDb connection URL'),
   PORT: Joi.number().default(5000),
   JWT_KEY: Joi.string().required(),
+  // Session lifetimes, as a number plus s/m/h/d (e.g. 15m, 30d). The access
+  // token is sent on every request and cannot be revoked before it expires,
+  // so keep it short. The refresh token is stored hashed server-side,
+  // rotated on every use and revocable.
+  ACCESS_TOKEN_EXPIRES_IN: Joi.string()
+    .pattern(/^[1-9][0-9]*[smhd]$/)
+    .default('15m'),
+  REFRESH_TOKEN_EXPIRES_IN: Joi.string()
+    .pattern(/^[1-9][0-9]*[smhd]$/)
+    .default('30d'),
   GOOGLE_CONSOLE_KEY: Joi.string().required(),
   CLOUDINARY_API_KEY: Joi.string().required(),
   CLOUDINARY_API_SECRET: Joi.string().required(),
@@ -83,6 +93,8 @@ export const port = value.PORT;
 export const mongoUrl =
   value.NODE_ENV === 'test' ? value.MONGO_TEST_URL : value.MONGO_URL;
 export const jwtKey = value.JWT_KEY;
+export const accessTokenExpiresIn = value.ACCESS_TOKEN_EXPIRES_IN;
+export const refreshTokenExpiresIn = value.REFRESH_TOKEN_EXPIRES_IN;
 export const googleConsoleKey = value.GOOGLE_CONSOLE_KEY;
 export const cloudinaryApiKey = value.CLOUDINARY_API_KEY;
 export const cloudinaryName = value.CLOUD_NAME;

@@ -178,3 +178,10 @@ export const deviceTokenValidator = () => [
     .optional()
     .withMessage('Platform must be one of web, ios or android'),
 ];
+
+export const refreshTokenValidator = () => [
+  body('refreshToken')
+    .isString()
+    .isLength({ min: 20, max: 200 })
+    .withMessage('refreshToken is required'),
+];

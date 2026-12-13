@@ -17,6 +17,7 @@ export const modelNames = {
   SETTINGS: 'Settings',
   FAVORITES: 'Favorites',
   OTP: 'Otp',
+  REFRESH_TOKENS: 'RefreshTokens',
   REVIEW: 'review',
   REVIEWS: 'review',
 };

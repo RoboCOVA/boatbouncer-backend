@@ -13,7 +13,7 @@ import {
   decryptData,
   encryptData,
   generateHashedPassword,
-  generateJwtToken,
+  generateAccessToken,
   generatePasswordResetToken,
   generatePhoneVerificationToken,
   passwordResetTokenMatches,
@@ -27,6 +27,8 @@ import { authProviders, boatStatus } from '../../utils/constants';
 import Boats from '../Boats';
 import Bookings from '../Bookings';
 import { caseInsensitive, modelNames } from '../constants';
+import RefreshTokens from '../RefreshTokens';
+import { refreshTokenInvalid } from '../RefreshTokens/errors';
 import {
   AuthProviderError,
   chargeEnableUpdateFailed,
@@ -138,8 +140,7 @@ export async function verifyUser({
   if (!verifiedUser) throw updateFailed;
 
   const cleanUser = verifiedUser.clean();
-  const token = generateJwtToken(user._id, cleanUser);
-  return { ...cleanUser, token };
+  return { ...cleanUser, ...(await this.issueSession(verifiedUser)) };
 }
 
 /**
@@ -184,6 +185,7 @@ export async function updateUser({ matchQuery, updateObject }) {
     if (!isMatch) throw passwordDontMatch;
 
     updateQuery.password = await generateHashedPassword(updateQuery?.password);
+    updateQuery.$inc = { tokenVersion: 1 };
   }
 
   const updatedUser = await this.findOneAndUpdate(matchQuery, updateQuery, {
@@ -191,6 +193,10 @@ export async function updateUser({ matchQuery, updateObject }) {
   });
 
   if (!updatedUser) throw updateFailed;
+  // A password change ends every session, this one included; tokenVersion was
+  // bumped in the same update above.
+  if (updateQuery.$inc?.tokenVersion)
+    await RefreshTokens.revokeAllForUser(updatedUser._id, 'password_changed');
   const clean = updatedUser.clean();
   return clean;
 }
@@ -226,9 +232,7 @@ export async function authenticateUser(email, password) {
     }
 
     const cleanUser = user.clean();
-    const token = generateJwtToken(user._id, cleanUser);
-    cleanUser.token = token;
-    return cleanUser;
+    return { ...cleanUser, ...(await this.issueSession(user)) };
   }
 
   // If not match
@@ -251,18 +255,19 @@ async function authenticateUserByOAuth(tempFieldName, tempFieldValue) {
   }
 
   const cleanUser = user.clean();
-  const token = generateJwtToken(user._id, cleanUser);
   clearTempOAuthId.call(this, user._id, tempFieldName);
 
-  cleanUser.token = token;
+  // Only a verified account gets a session. An unverified one is sent on to
+  // phone verification with the phoneVerificationToken below, and the JWT
+  // strategy would refuse a session token for it anyway.
+  if (user.verified) Object.assign(cleanUser, await this.issueSession(user));
 
   // An unverified OAuth user is handed on to /user/verify-account, which has to
   // tell /auth/update which account it is adding a phone number to. That used
   // to be the permanent provider id, re-attached here — but a stable id that
   // leaks is a password, and /auth/update took it as one. Mint a short-lived,
   // purpose-scoped token instead, and only for the account that actually needs
-  // it. Attached after `generateJwtToken` so it does not ride inside the
-  // long-lived session token as well.
+  // it. It is issued only when no session is, and never inside one.
   if (!user.verified) {
     cleanUser.phoneVerificationToken = generatePhoneVerificationToken(user._id);
   }
@@ -538,6 +543,9 @@ export async function changeForgottenPassword({ newPassword, encryption }) {
 
   if (!updatePassword) throw passwordResetSessionExp;
 
+  // A reset is the "someone else may be in my account" path: end every session.
+  await this.revokeAllSessions(user._id, 'password_reset');
+
   // `clean()` returns a scrubbed copy rather than mutating, so discarding it
   // sent the raw document — password hash included — out of /changePassword,
   // which is unauthenticated.
@@ -609,6 +617,7 @@ export async function deleteUserAccount({ userId }) {
       chargesEnabled: false,
       isDeleted: true,
     },
+    $inc: { tokenVersion: 1 },
   };
 
   if (existingUser.email) {
@@ -637,6 +646,7 @@ export async function deleteUserAccount({ userId }) {
   );
 
   if (!userUpdated) throw deleteFailed;
+  await RefreshTokens.revokeAllForUser(userId, 'account_deleted');
   return userId;
 }
 
@@ -705,4 +715,51 @@ export async function pruneDeviceTokens({ tokens }) {
   );
 
   return { pruned: tokens.length };
+}
+
+/**
+ * Issues a fresh session: a short-lived access token plus a refresh token
+ * starting a new family. Only called for verified users.
+ */
+export async function issueSession(user) {
+  const { token, accessTokenExpiresAt } = generateAccessToken(user);
+  const { refreshToken, refreshTokenExpiresAt } = await RefreshTokens.issue({
+    userId: user._id,
+  });
+  return { token, accessTokenExpiresAt, refreshToken, refreshTokenExpiresAt };
+}
+
+/**
+ * POST /auth/refresh. Rotates the refresh token and issues a new access token.
+ * A user who no longer qualifies for a session (deleted or unverified) loses
+ * the whole login.
+ */
+export async function refreshSession({ refreshToken }) {
+  const rotated = await RefreshTokens.rotate(refreshToken);
+  const user = await this.findById(rotated.userId);
+  if (!user || user.isDeleted || !user.verified) {
+    await RefreshTokens.revokeFamily(rotated.family, 'user_inactive');
+    throw refreshTokenInvalid;
+  }
+  const { token, accessTokenExpiresAt } = generateAccessToken(user);
+  return {
+    token,
+    accessTokenExpiresAt,
+    refreshToken: rotated.refreshToken,
+    refreshTokenExpiresAt: rotated.refreshTokenExpiresAt,
+  };
+}
+
+/** POST /auth/logout. Ends the login the refresh token belongs to. */
+export async function logoutSession({ refreshToken }) {
+  await RefreshTokens.revokeByToken(refreshToken, 'logout');
+}
+
+/**
+ * Ends every session for a user: bumps tokenVersion so outstanding access
+ * tokens stop working at once, and revokes all refresh tokens.
+ */
+export async function revokeAllSessions(userId, reason) {
+  await this.updateOne({ _id: userId }, { $inc: { tokenVersion: 1 } });
+  await RefreshTokens.revokeAllForUser(userId, reason);
 }
