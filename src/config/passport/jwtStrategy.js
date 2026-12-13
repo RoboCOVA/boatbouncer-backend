@@ -24,7 +24,15 @@ const strategy = new Strategy(
       }
 
       const user = await Users.findOne({ _id: payload._id });
-      if (!user || user.isDeleted) {
+      // `tv` must match the user's current tokenVersion. A password change,
+      // reset or account deletion bumps it, ending every outstanding access
+      // token at once. Tokens issued before refresh tokens existed carry no
+      // `tv` and were valid for six months, so they are refused too: those
+      // users log in once more.
+      const tokenRevoked =
+        typeof payload.tv !== 'number' ||
+        payload.tv !== (user?.tokenVersion || 0);
+      if (!user || user.isDeleted || tokenRevoked) {
         const NotFound = new APIError(
           'Unuathorized',
           httpStatus.UNAUTHORIZED,
