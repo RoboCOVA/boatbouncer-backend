@@ -20,14 +20,18 @@ export const removeUserBySocketId = (socketId) => {
   }
 };
 
+/**
+ * Registers a socket for presence. A user can hold several sockets at once
+ * (the chat and notification connections, and one set per tab). This used to
+ * keep only the latest, so each registration evicted the user's other sockets.
+ */
 export const addUser = (userId, socketId) => {
-  if (!users.some((user) => userId === user.userId))
+  if (!users.some((user) => user.socketId === socketId))
     users.push({ userId, socketId });
-  else {
-    removeUser(userId);
-    users.push({ userId, socketId });
-  }
 };
+
+/** Socket.IO room holding every connected socket of one user. */
+export const userRoom = (userId) => `user:${userId}`;
 
 export const getUser = (userId) => {
   return users.find((user) => user.userId === userId);
