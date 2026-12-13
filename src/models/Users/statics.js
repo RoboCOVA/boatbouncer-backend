@@ -23,7 +23,11 @@ import {
   sendVerificationCode,
   verifyPhoneCode,
 } from '../../utils/identityToolkitSms';
-import { authProviders, boatStatus } from '../../utils/constants';
+import {
+  authProviders,
+  boatStatus,
+  bookingStatus,
+} from '../../utils/constants';
 import Boats from '../Boats';
 import Bookings from '../Bookings';
 import { caseInsensitive, modelNames } from '../constants';
@@ -594,9 +598,12 @@ export async function deleteUserAccount({ userId }) {
     throw userNotFound;
   }
 
+  // Pending on either side blocks deletion. Only the renter side used to be
+  // checked, so an owner could delete their account (and with it their
+  // boats) while renters were still waiting on their bookings.
   const activeBookings = await Bookings.find({
-    status: 'Pending',
-    renter: userId,
+    status: bookingStatus.PENDING,
+    $or: [{ renter: userId }, { owner: userId }],
   });
   if (activeBookings && activeBookings.length > 0) throw userHasPeningBookings;
 
