@@ -506,7 +506,12 @@ export async function getBoats({ pageNo, size, filter }) {
             {
               $match: {
                 $expr: { $eq: ['$boatId', '$$boatId'] },
-                status: { $nin: ['cancelled', 'completed'] }, // ✅ lowercase
+                // Stored values are 'Cancelled'/'Completed'. The lowercase
+                // literals here never matched, so cancelled bookings kept
+                // blocking these dates in search.
+                status: {
+                  $nin: [bookingStatus.CANCELLED, bookingStatus.COMPLETED],
+                },
                 // ✅ CORRECT OVERLAP SYNTAX:
                 $and: [
                   { 'duration.start': { $lt: end } },
@@ -567,7 +572,9 @@ export async function getBoats({ pageNo, size, filter }) {
           {
             $match: {
               $expr: { $eq: ['$boatId', '$$boatId'] },
-              status: { $nin: ['cancelled', 'completed'] },
+              status: {
+                $nin: [bookingStatus.CANCELLED, bookingStatus.COMPLETED],
+              },
             },
           },
           { $project: { _id: 1, duration: 1, status: 1 } },

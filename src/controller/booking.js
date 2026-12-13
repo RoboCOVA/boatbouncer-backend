@@ -1,6 +1,7 @@
 import httpStatus from 'http-status';
 import APIError from '../errors/APIError';
 import Boats from '../models/Boats';
+import { boatNotFound } from '../models/Boats/errors';
 import Bookings from '../models/Bookings';
 import Notifications from '../models/Notifications';
 import Users from '../models/Users';
@@ -49,13 +50,16 @@ function calculateRentalBoatPrice(period, pricing, type) {
   let renterPrice = price;
   let discountPercentage = 0;
 
-  const sortedDiscounts =
-    type === pricingType.PER_DAY
-      ? pricing?.dayDiscount?.sort((a, b) => b.minPeople - a.minPeople)
-      : pricing?.hourDiscount?.sort((a, b) => b.minPeople - a.minPeople);
+  // First qualifying tier in stored order, the same rule the frontend's price
+  // preview uses (components/booking/details.tsx), so both agree on the price.
+  // This used to sort by `minPeople`, a field rental tiers do not have: the
+  // comparator returned NaN, changed nothing, and reordered the boat's pricing
+  // array in place.
+  const discounts =
+    type === pricingType.PER_DAY ? pricing?.dayDiscount : pricing?.hourDiscount;
 
-  const applicableDiscount = sortedDiscounts
-    ? sortedDiscounts.find((discount) => {
+  const applicableDiscount = discounts
+    ? discounts.find((discount) => {
         if (type === pricingType.PER_DAY)
           return period.days >= discount?.minDaysForDiscount;
         if (type === pricingType.PER_HOUR)
@@ -96,7 +100,7 @@ export const createBookingController = async (req, res, next) => {
     boakingParam.duration.start = new Date(duration.start);
 
     const boat = await Boats.getBoat({ boatId });
-    if (!boat) throw new 'Boat not found'();
+    if (!boat) throw boatNotFound;
     const listingType = boat?.listingType;
 
     if (boat.blockedSchedule && boat.blockedSchedule.length > 0) {
